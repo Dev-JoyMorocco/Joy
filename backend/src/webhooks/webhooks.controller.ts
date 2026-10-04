@@ -67,6 +67,14 @@ export class WebhooksController {
     return this.webhooksService.backfillProductIds();
   }
 
+  @Post('backfill-line-item-properties')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Owner')
+  @HttpCode(200)
+  backfillLineItemProperties() {
+    return this.webhooksService.backfillLineItemProperties();
+  }
+
   @Post('orders/cancelled')
   @HttpCode(200)
   @UseGuards(ShopifyWebhookGuard)

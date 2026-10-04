@@ -84,8 +84,9 @@ export class ShopifyParserService {
     const lineItems = shopifyOrder.line_items.map((item: any, index: number) => {
       const properties = item.properties || [];
       const propertiesText = properties.map((p: any) => `${p.name}: ${p.value}`).join('\n');
-      const parsedProperties = this.parsePropertiesText(propertiesText);
-      
+      // Parse from the raw array, not the joined text — values contain colons
+      const parsedProperties = this.parseLineItemProperties(properties);
+
       // Parse variant title for PAX and camp type
       const variantData = this.parseVariantTitle(item.variant_title || '');
 
@@ -184,69 +185,203 @@ export class ShopifyParserService {
   }
 
   /**
-   * Parse properties text (works for both EN and ES)
+   * Canonical, language-independent property keys emitted by the theme
+   * (snippets/arrival-info.liquid). The leading underscore hides them from the
+   * customer's cart, checkout and confirmation email while keeping them in the API.
    */
-  private parsePropertiesText(properties: string): any {
+  private static readonly CANONICAL_KEYS: Record<string, string> = {
+    _arrival_date: 'tourDate',
+    _arrival_time: 'tourHour',
+    _tour_type: 'tourType',
+    _pickup_address: 'pickupLocation',
+  };
+
+  /**
+   * Localized labels, used only for orders placed before a store's theme shipped
+   * the canonical keys. Adding a language here is a stop-gap, not the fix — the
+   * fix is the `_`-prefixed input in that store's theme.
+   */
+  private static readonly LEGACY_LABELS: Record<string, string[]> = {
+    // "tour date" is the live EN label as of Oct 2026; "arrival date" is the older
+    // one still present on historical orders. Both must resolve.
+    tourDate: ['arrival date', 'tour date', 'fecha', 'date d arrivee', 'anreisedatum'],
+    tourHour: ['time', 'hour', 'hora', 'heure', 'uhrzeit'],
+    tourType: ['tour type', 'tipo del tour', 'tipo de tour', 'type de tour'],
+    pickupLocation: [
+      'pickup address', 'recogida', 'direccion de recogida',
+      'adresse de prise en charge', 'abholadresse',
+    ],
+  };
+
+  /**
+   * Resolves a line item's properties into structured booking fields.
+   *
+   * Three layers, in priority order:
+   *   1. canonical `_` keys        — identical in every store, any language
+   *   2. value shape               — a value that parses as a date IS the date,
+   *                                  whatever the label says (covers stores whose
+   *                                  theme hasn't shipped the keys yet)
+   *   3. localized labels          — kept so historical orders still parse
+   *
+   * Pass the raw Shopify array (`item.properties`), not the joined text: values
+   * legitimately contain colons and the text form loses them.
+   */
+  parseLineItemProperties(rawProperties: any[]): any {
     const result: any = {};
-    const lines = properties.split('\n').map(l => l.trim()).filter(Boolean);
+    const pairs = (rawProperties || [])
+      .filter((p) => p && p.name != null && p.value != null)
+      .map((p) => ({ name: String(p.name), value: String(p.value).trim() }))
+      .filter((p) => p.value !== '');
 
-    for (const line of lines) {
-      const lower = line.toLowerCase();
+    // Layer 1 — canonical keys
+    for (const { name, value } of pairs) {
+      const field = ShopifyParserService.CANONICAL_KEYS[name.trim().toLowerCase()];
+      if (field) this.assignProperty(result, field, value);
+    }
 
-      // Tour type (EN/ES)
-      if (lower.includes('tour type:') || lower.includes('tipo del tour:')) {
-        result.tourType = line.split(':', 2)[1]?.trim();
+    // Layer 3 — localized labels (run before inference: an explicit label beats a guess)
+    const unmatched: { name: string; value: string }[] = [];
+    for (const { name, value } of pairs) {
+      if (ShopifyParserService.CANONICAL_KEYS[name.trim().toLowerCase()]) continue;
+
+      const norm = ` ${this.normalizeLabel(name)} `;
+      const field = Object.keys(ShopifyParserService.LEGACY_LABELS).find((f) =>
+        ShopifyParserService.LEGACY_LABELS[f].some((a) => norm.includes(` ${a} `)),
+      );
+
+      if (field) this.assignProperty(result, field, value);
+      else unmatched.push({ name, value });
+    }
+
+    // Layer 2 — infer from the value for anything still unresolved. Deliberately
+    // limited to date / time / tour type: those have recognizable shapes. Pickup
+    // is free text, so guessing it would misfile unrelated properties.
+    for (const { value } of unmatched) {
+      const asDate = !result.tourDate ? this.parseDate(value) : undefined;
+      if (asDate) {
+        result.tourDate = asDate;
+        continue;
       }
 
-      // Date (EN/ES)
-      if (lower.includes('arrival date:') || lower.includes('fecha')) {
-        const dateStr = line.split(':', 2)[1]?.trim();
-        if (dateStr) {
-          result.tourDate = this.parseDate(dateStr);
-        }
+      const asHour = !result.tourHour ? this.parseHour(value) : undefined;
+      if (asHour) {
+        result.tourHour = asHour;
+        continue;
       }
 
-      // Hour (ES specific: "16h")
-      if (lower.includes('hora:')) {
-        const hourStr = line.split(':', 2)[1]?.trim();
-        if (hourStr) {
-          result.tourHour = hourStr.replace('h', ':00');
-        }
-      }
-
-      // Pickup location (EN/ES)
-      if (lower.includes('pickup address:') || lower.includes('recogida:') || lower.includes('dirección de recogida:')) {
-        result.pickupLocation = line.split(':', 2)[1]?.trim();
+      if (!result.tourType && this.mapTourType(value)) {
+        result.tourType = value;
       }
     }
 
     return result;
   }
 
+  /** First non-empty value wins, so a canonical key is never overwritten by a label. */
+  private assignProperty(result: any, field: string, value: string): void {
+    if (field === 'tourDate') {
+      if (!result.tourDate) result.tourDate = this.parseDate(value);
+    } else if (field === 'tourHour') {
+      if (!result.tourHour) result.tourHour = this.parseHour(value);
+    } else if (!result[field]) {
+      result[field] = value;
+    }
+  }
+
   /**
-   * Parse date in multiple formats
+   * "Arrival date(*)", "Fecha :" and "Dirección de recogida" all normalize to a
+   * comparable, accent-free label — so LEGACY_LABELS can be written unaccented.
    */
-  private parseDate(dateStr: string): Date | undefined {
-    // Try format: "12 Feb, 2026" or "23 abr, 2026"
-    const format1 = /(\d{1,2})\s+(\w{3}),?\s+(\d{4})/i;
-    const match1 = dateStr.match(format1);
-    if (match1) {
-      const day = parseInt(match1[1]);
-      const month = this.monthToNumber(match1[2]);
-      const year = parseInt(match1[3]);
+  private normalizeLabel(name: string): string {
+    return name
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Parse the joined "name: value" text form — for callers that only have
+   * `order.lineItemProperties.raw` (e.g. a backfill over historical orders).
+   * Splits on the FIRST colon so values keep theirs.
+   */
+  parsePropertiesText(properties: string): any {
+    const pairs = properties
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const i = line.indexOf(':');
+        return i === -1
+          ? { name: line, value: '' }
+          : { name: line.slice(0, i), value: line.slice(i + 1).trim() };
+      });
+
+    return this.parseLineItemProperties(pairs);
+  }
+
+  /**
+   * Parse date in multiple formats. ISO first — that's what the theme's
+   * `_arrival_date` sends, and it's unambiguous.
+   */
+  parseDate(dateStr: string): Date | undefined {
+    if (!dateStr) return undefined;
+    const cleaned = dateStr.trim();
+
+    // ISO: "2026-10-06" (canonical `_arrival_date`)
+    const iso = cleaned.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) {
+      const year = parseInt(iso[1]);
+      const month = parseInt(iso[2]) - 1;
+      const day = parseInt(iso[3]);
+      const date = new Date(Date.UTC(year, month, day));
+      if (date.getUTCMonth() === month && date.getUTCDate() === day) return date;
+      return undefined;
+    }
+
+    // Text month: "12 Feb, 2026" / "23 abr, 2026"
+    const format1 = cleaned.match(/^(\d{1,2})\s+(\p{L}+),?\s+(\d{4})$/u);
+    if (format1) {
+      const day = parseInt(format1[1]);
+      const month = this.monthToNumber(format1[2]);
+      const year = parseInt(format1[3]);
       if (month !== -1) {
         return new Date(Date.UTC(year, month, day));
       }
     }
 
-    // Try format: "23/06/2025"
-    const format2 = /(\d{1,2})\/(\d{1,2})\/(\d{4})/;
-    const match2 = dateStr.match(format2);
-    if (match2) {
-      const day = parseInt(match2[1]);
-      const month = parseInt(match2[2]) - 1; // Month is 0-indexed
-      const year = parseInt(match2[3]);
-      return new Date(Date.UTC(year, month, day));
+    // Slash: "23/06/2025" (DD/MM/YYYY)
+    const format2 = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (format2) {
+      const day = parseInt(format2[1]);
+      const month = parseInt(format2[2]) - 1; // Month is 0-indexed
+      const year = parseInt(format2[3]);
+      const date = new Date(Date.UTC(year, month, day));
+      if (date.getUTCMonth() === month && date.getUTCDate() === day) return date;
+    }
+
+    return undefined;
+  }
+
+  /** "16h" → "16:00", "16h30" → "16:30", "16:30" → "16:30" */
+  parseHour(hourStr: string | undefined): string | undefined {
+    if (!hourStr) return undefined;
+    const cleaned = hourStr.trim();
+
+    const hMatch = cleaned.match(/^(\d{1,2})\s*h\s*(\d{2})?$/i);
+    if (hMatch) {
+      const hour = parseInt(hMatch[1]);
+      if (hour > 23) return undefined;
+      return `${String(hour).padStart(2, '0')}:${hMatch[2] || '00'}`;
+    }
+
+    const colonMatch = cleaned.match(/^(\d{1,2}):(\d{2})$/);
+    if (colonMatch) {
+      const hour = parseInt(colonMatch[1]);
+      if (hour > 23 || parseInt(colonMatch[2]) > 59) return undefined;
+      return `${String(hour).padStart(2, '0')}:${colonMatch[2]}`;
     }
 
     return undefined;
@@ -271,11 +406,18 @@ export class ShopifyParserService {
     return months[monthStr.toLowerCase()] ?? -1;
   }
 
-  private mapTourType(typeStr: string | undefined): TourType | undefined {
+  mapTourType(typeStr: string | undefined): TourType | undefined {
     if (!typeStr) return undefined;
     const lower = typeStr.toLowerCase();
-    if (lower.includes('private') || lower.includes('privado')) return TourType.PRIVATE;
-    if (lower.includes('shared') || lower.includes('compartido')) return TourType.SHARED;
+    if (lower.includes('private') || lower.includes('privado') || lower.includes('privé') || lower.includes('privato')) {
+      return TourType.PRIVATE;
+    }
+    if (
+      lower.includes('shared') || lower.includes('compartido') ||
+      lower.includes('grupo') || lower.includes('partagé') || lower.includes('condiviso')
+    ) {
+      return TourType.SHARED;
+    }
     return undefined;
   }
 

@@ -1,10 +1,10 @@
 {
   "/_not-found/page": "app/_not-found/page.js",
-  "/calendar/page": "app/calendar/page.js",
-  "/dashboard/page": "app/dashboard/page.js",
-  "/page": "app/page.js",
-  "/orders/new/page": "app/orders/new/page.js",
   "/login/page": "app/login/page.js",
+  "/calendar/page": "app/calendar/page.js",
   "/orders/page": "app/orders/page.js",
-  "/orders/[orderId]/page": "app/orders/[orderId]/page.js"
+  "/page": "app/page.js",
+  "/dashboard/page": "app/dashboard/page.js",
+  "/orders/[orderId]/page": "app/orders/[orderId]/page.js",
+  "/orders/new/page": "app/orders/new/page.js"
 }

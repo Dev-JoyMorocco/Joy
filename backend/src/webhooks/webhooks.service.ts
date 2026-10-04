@@ -417,6 +417,7 @@ export class WebhooksService {
         lineItemDiscount: parseFloat(item.total_discount || '0'),
         quantity: item.quantity,
         properties: propertiesText,
+        rawProperties: properties,
         productType: item.product_type || '',
       });
     });
@@ -442,7 +443,9 @@ export class WebhooksService {
   }
 
   private parseLineItem(data: any): any {
-    const parsedData = this.parsePropertiesText(data.properties);
+    // Single source of truth for property parsing — canonical `_arrival_date` &
+    // friends first, then value shape, then localized labels. See ShopifyParserService.
+    const parsedData = this.shopifyParserService.parseLineItemProperties(data.rawProperties || []);
     const pax = this.extractPax(data.variantTitle);
     const campType = this.extractCampType(data.variantTitle);
 
@@ -460,121 +463,11 @@ export class WebhooksService {
       
       tourDate: parsedData.tourDate,
       tourHour: parsedData.tourHour,
-      tourType: this.mapTourType(parsedData.tourType),
+      tourType: this.shopifyParserService.mapTourType(parsedData.tourType || data.productType),
       campType: campType,
       pickupLocation: parsedData.pickupLocation,
       pax,
     };
-  }
-
-  private parsePropertiesText(text: string): any {
-    const lines = text.split('\n');
-    const result: any = {};
-
-    for (const line of lines) {
-      const lower = line.toLowerCase();
-      
-      // Tour Type (EN: "Tour type:" / ES: "Tipo del tour:")
-      if (lower.includes('tour type:') || lower.includes('tipo del tour:')) {
-        result.tourType = line.split(':', 2)[1]?.trim();
-      }
-      
-      // Date (EN: "Arrival date:" / ES: "Fecha:")
-      else if (lower.includes('arrival date:') || lower.includes('fecha:')) {
-        const dateStr = line.split(':', 2)[1]?.trim();
-        result.tourDate = this.parseDate(dateStr);
-      }
-      
-      // Pickup (EN: "Pickup address:" / ES: "Recogida:")
-      else if (lower.includes('pickup address:') || lower.includes('recogida:')) {
-        result.pickupLocation = line.split(':', 2)[1]?.trim();
-      }
-      
-      // Time - with hour format parsing
-      else if (lower.includes('time:') || lower.includes('hour:') || lower.includes('hora:')) {
-        const timeStr = line.split(':', 2)[1]?.trim();
-        result.tourHour = this.parseHour(timeStr);
-      }
-    }
-
-    return result;
-  }
-
-  private parseHour(hourStr: string | undefined): string | undefined {
-    if (!hourStr) return undefined;
-    
-    const cleaned = hourStr.trim();
-    
-    // Spanish format: "16h" → "16:00" or "16h30" → "16:30"
-    const spanishMatch = cleaned.match(/^(\d{1,2})h(\d{2})?$/);
-    if (spanishMatch) {
-      const hour = spanishMatch[1].padStart(2, '0');
-      const minute = spanishMatch[2] || '00';
-      return `${hour}:${minute}`;
-    }
-    
-    // Already correct format: "16:00"
-    if (cleaned.match(/^\d{1,2}:\d{2}$/)) {
-      return cleaned;
-    }
-    
-    return undefined;
-  }
-
-  private parseDate(dateStr: string): Date | undefined {
-    if (!dateStr) return undefined;
-
-    const cleaned = dateStr.trim();
-
-    const monthMap: any = {
-      // English
-      'jan': 0, 'january': 0, 
-      'feb': 1, 'february': 1, 'febrero': 1,
-      'mar': 2, 'march': 2, 'marzo': 2,
-      'apr': 3, 'april': 3, 
-      'may': 4, 'mayo': 4,
-      'jun': 5, 'june': 5, 'junio': 5,
-      'jul': 6, 'july': 6, 'julio': 6,
-      'aug': 7, 'august': 7, 
-      'sep': 8, 'september': 8, 'septiembre': 8,
-      'oct': 9, 'october': 9, 'octubre': 9,
-      'nov': 10, 'november': 10, 'noviembre': 10,
-      'dec': 11, 'december': 11, 
-      // Spanish unique
-      'ene': 0, 'enero': 0,
-      'abr': 3, 'abril': 3,
-      'ago': 7, 'agosto': 7,
-      'dic': 11, 'diciembre': 11,
-    };
-
-    // Format: "12 Feb, 2026" or "26 feb, 2026"
-    const textParts = cleaned.replace(/,/g, '').split(/\s+/);
-    if (textParts.length >= 3) {
-      const day = parseInt(textParts[0]);
-      const monthStr = textParts[1].toLowerCase();
-      const year = parseInt(textParts[2]);
-      const month = monthMap[monthStr];
-
-      if (!isNaN(day) && month !== undefined && !isNaN(year)) {
-        return new Date(Date.UTC(year, month, day));
-      }
-    }
-
-    // Format: "26/02/2026" (DD/MM/YYYY)
-    const slashMatch = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    if (slashMatch) {
-      const day = parseInt(slashMatch[1]);
-      const month = parseInt(slashMatch[2]) - 1;
-      const year = parseInt(slashMatch[3]);
-      
-      const date = new Date(Date.UTC(year, month, day));
-      
-      if (date.getUTCDate() === day && date.getUTCMonth() === month && date.getUTCFullYear() === year) {
-        return date;
-      }
-    }
-
-    return undefined;
   }
 
   private extractPax(variantTitle: string): number {
@@ -594,14 +487,6 @@ export class WebhooksService {
       return campType.trim() || undefined;
     }
     
-    return undefined;
-  }
-
-  private mapTourType(tourType: string): any {
-    if (!tourType) return undefined;
-    const lower = tourType.toLowerCase();
-    if (lower.includes('private') || lower.includes('privado')) return 'Private';
-    if (lower.includes('shared') || lower.includes('compartido') || lower.includes('grupo')) return 'Shared';
     return undefined;
   }
 
@@ -739,6 +624,87 @@ export class WebhooksService {
 
   private notifyOrdersUpdated(storeId: string): void {
     this.eventsGateway.emitOrdersUpdated(storeId);
+  }
+
+  /**
+   * Re-parses the stored line item properties with the current parser and repairs
+   * orders that the old one got wrong — dates lost to a malformed label
+   * ("Arrival date(*)") and pickup addresses truncated at the first colon by the
+   * old `split(':', 2)`.
+   *
+   * Deliberately conservative, because staff edit these fields by hand and those
+   * edits must survive (same rule handleOrderUpdate follows):
+   *   - tourDate / tourHour / tourType : filled ONLY when currently empty
+   *   - pickupLocation                 : filled when empty, or extended when the
+   *                                      stored value is a strict prefix of the
+   *                                      re-parsed one (i.e. it was truncated)
+   * Nothing already populated is ever replaced with a different value.
+   */
+  async backfillLineItemProperties(): Promise<{
+    scanned: number;
+    datesFixed: number;
+    hoursFixed: number;
+    tourTypesFixed: number;
+    pickupsFixed: number;
+  }> {
+    const orders = await this.ordersRepository.find();
+    let scanned = 0;
+    let datesFixed = 0;
+    let hoursFixed = 0;
+    let tourTypesFixed = 0;
+    let pickupsFixed = 0;
+
+    for (const order of orders) {
+      const raw = order.lineItemProperties?.raw;
+      if (!raw || typeof raw !== 'string') continue;
+      scanned++;
+
+      const parsed = this.shopifyParserService.parsePropertiesText(raw);
+      const updates: Record<string, any> = {};
+
+      if (!order.tourDate && parsed.tourDate) {
+        updates.tourDate = parsed.tourDate.toISOString().split('T')[0];
+        datesFixed++;
+      }
+
+      if (!order.tourHour && parsed.tourHour) {
+        updates.tourHour = parsed.tourHour;
+        hoursFixed++;
+      }
+
+      if (!order.tourType) {
+        const mapped = this.shopifyParserService.mapTourType(parsed.tourType);
+        if (mapped) {
+          updates.tourType = mapped;
+          tourTypesFixed++;
+        }
+      }
+
+      if (parsed.pickupLocation) {
+        const stored = order.pickupLocation;
+        const wasTruncated =
+          !!stored &&
+          stored !== parsed.pickupLocation &&
+          parsed.pickupLocation.startsWith(stored);
+        if (!stored || wasTruncated) {
+          updates.pickupLocation = parsed.pickupLocation;
+          pickupsFixed++;
+        }
+      }
+
+      if (Object.keys(updates).length > 0) {
+        await this.ordersRepository.update(order.id, updates);
+        this.logger.log(
+          `[BACKFILL-PROPS] ${order.shopifyOrderNumber}: ${Object.keys(updates).join(', ')}`,
+        );
+      }
+    }
+
+    this.logger.log(
+      `[BACKFILL-PROPS] Done — scanned: ${scanned}, dates: ${datesFixed}, ` +
+      `hours: ${hoursFixed}, tourTypes: ${tourTypesFixed}, pickups: ${pickupsFixed}`,
+    );
+    return { scanned, datesFixed, hoursFixed, tourTypesFixed, pickupsFixed };
   }
 
   /**

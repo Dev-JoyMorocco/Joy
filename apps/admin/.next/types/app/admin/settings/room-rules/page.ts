@@ -1,4 +1,4 @@
-// File: /Users/mouhcineessafi/Desktop/JoyPlatform/Joy/apps/admin/src/app/admin/settings/room-rules/page.tsx
+// File: C:\Users\Mouhcine\Desktop\JoyMorocco\Joy\apps\admin\src\app\admin\settings\room-rules\page.tsx
 import * as entry from '../../../../../../src/app/admin/settings/room-rules/page.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 

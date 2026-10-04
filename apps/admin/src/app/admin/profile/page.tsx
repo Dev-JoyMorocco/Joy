@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -96,6 +97,24 @@ export default function OwnerProfilePage() {
   const [isDuplicatesLoading, setIsDuplicatesLoading] = useState(false);
   const [isDeletingDuplicates, setIsDeletingDuplicates] = useState(false);
   const [duplicatesData, setDuplicatesData] = useState<DuplicatesResult | null>(null);
+  // Which duplicates the owner has chosen to delete. Never includes a "keep" row.
+  const [selectedDupIds, setSelectedDupIds] = useState<Set<string>>(new Set());
+
+  const allDupIds = duplicatesData?.groups.flatMap((g) => g.duplicates.map((d) => d.id)) ?? [];
+  const allSelected = allDupIds.length > 0 && allDupIds.every((id) => selectedDupIds.has(id));
+
+  function toggleDup(id: string, checked: boolean) {
+    setSelectedDupIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleAllDups(checked: boolean) {
+    setSelectedDupIds(checked ? new Set(allDupIds) : new Set());
+  }
 
   const isOwner = currentUser?.role === UserRole.OWNER;
 
@@ -190,10 +209,14 @@ export default function OwnerProfilePage() {
   async function handleFindDuplicates() {
     setIsDuplicatesLoading(true);
     setDuplicatesData(null);
+    setSelectedDupIds(new Set());
     setDuplicatesOpen(true);
     try {
       const result = await api.maintenance.findDuplicates();
       setDuplicatesData(result);
+      // Pre-select everything the scan flagged — the common case is "delete them all",
+      // and unticking the few you want to keep is less work than ticking the rest.
+      setSelectedDupIds(new Set(result.groups.flatMap((g) => g.duplicates.map((d) => d.id))));
     } catch (e: any) {
       toast({ variant: 'destructive', title: 'Scan Failed', description: e.message });
       setDuplicatesOpen(false);
@@ -203,14 +226,15 @@ export default function OwnerProfilePage() {
   }
 
   async function handleDeleteDuplicates() {
-    if (!duplicatesData?.groups.length) return;
-    const ids = duplicatesData.groups.flatMap((g) => g.duplicates.map((d) => d.id));
+    const ids = [...selectedDupIds];
+    if (!ids.length) return;
     setIsDeletingDuplicates(true);
     try {
       const result = await api.maintenance.deleteDuplicates(ids);
       toast({ title: 'Duplicates Deleted', description: `${result.deleted} duplicate order${result.deleted !== 1 ? 's' : ''} removed.` });
       setDuplicatesOpen(false);
       setDuplicatesData(null);
+      setSelectedDupIds(new Set());
     } catch (e: any) {
       toast({ variant: 'destructive', title: 'Delete Failed', description: e.message });
     } finally {
@@ -572,9 +596,20 @@ export default function OwnerProfilePage() {
 
           {!isDuplicatesLoading && duplicatesData && duplicatesData.totalDuplicates > 0 && (
             <>
-              <p className="text-sm font-medium">
-                Found <span className="text-destructive">{duplicatesData.totalDuplicates} duplicate{duplicatesData.totalDuplicates !== 1 ? 's' : ''}</span> across {duplicatesData.totalGroups} group{duplicatesData.totalGroups !== 1 ? 's' : ''}.
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm font-medium">
+                  Found <span className="text-destructive">{duplicatesData.totalDuplicates} duplicate{duplicatesData.totalDuplicates !== 1 ? 's' : ''}</span> across {duplicatesData.totalGroups} group{duplicatesData.totalGroups !== 1 ? 's' : ''}.
+                </p>
+                <label className="flex items-center gap-2 text-xs text-muted-foreground shrink-0 cursor-pointer">
+                  <Checkbox
+                    checked={allSelected}
+                    onCheckedChange={(v) => toggleAllDups(!!v)}
+                    disabled={isDeletingDuplicates}
+                    aria-label="Select all duplicates"
+                  />
+                  Select all
+                </label>
+              </div>
               <ScrollArea className="max-h-72 rounded-md border">
                 <div className="p-3 space-y-3">
                   {duplicatesData.groups.map((group) => (
@@ -583,15 +618,35 @@ export default function OwnerProfilePage() {
                         #{group.keep.shopifyOrderNumber} — item {group.lineItemIndex}
                       </p>
                       <div className="flex items-center gap-2 rounded bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-900 px-2 py-1">
+                        {/* spacer keeps the keep/delete rows aligned under the checkbox column */}
+                        <span className="w-4 shrink-0" aria-hidden="true" />
                         <span className="text-green-700 dark:text-green-400 font-medium shrink-0">Keep</span>
                         <span className="truncate">{group.keep.customerName} · {group.keep.tourDate} · {group.keep.tourCode}</span>
                       </div>
-                      {group.duplicates.map((dup) => (
-                        <div key={dup.id} className="flex items-center gap-2 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 px-2 py-1">
-                          <span className="text-destructive font-medium shrink-0">Delete</span>
-                          <span className="truncate">{dup.customerName} · {dup.tourDate} · {dup.tourCode}</span>
-                        </div>
-                      ))}
+                      {group.duplicates.map((dup) => {
+                        const checked = selectedDupIds.has(dup.id);
+                        return (
+                          <label
+                            key={dup.id}
+                            className={`flex items-center gap-2 rounded border px-2 py-1 cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900'
+                                : 'bg-muted/40 border-border opacity-60'
+                            }`}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(v) => toggleDup(dup.id, !!v)}
+                              disabled={isDeletingDuplicates}
+                              aria-label={`Delete duplicate of order ${group.keep.shopifyOrderNumber}`}
+                            />
+                            <span className={`font-medium shrink-0 ${checked ? 'text-destructive' : 'text-muted-foreground'}`}>
+                              {checked ? 'Delete' : 'Keep'}
+                            </span>
+                            <span className="truncate">{dup.customerName} · {dup.tourDate} · {dup.tourCode}</span>
+                          </label>
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
@@ -600,9 +655,17 @@ export default function OwnerProfilePage() {
                 <Button variant="outline" onClick={() => setDuplicatesOpen(false)} disabled={isDeletingDuplicates}>
                   Cancel
                 </Button>
-                <Button variant="destructive" onClick={handleDeleteDuplicates} disabled={isDeletingDuplicates}>
+                <Button
+                  variant="destructive"
+                  onClick={handleDeleteDuplicates}
+                  disabled={isDeletingDuplicates || selectedDupIds.size === 0}
+                >
                   <Trash2 className="mr-2 h-4 w-4" />
-                  {isDeletingDuplicates ? 'Deleting…' : `Delete ${duplicatesData.totalDuplicates} duplicate${duplicatesData.totalDuplicates !== 1 ? 's' : ''}`}
+                  {isDeletingDuplicates
+                    ? 'Deleting…'
+                    : selectedDupIds.size === 0
+                      ? 'Select duplicates to delete'
+                      : `Delete ${selectedDupIds.size} duplicate${selectedDupIds.size !== 1 ? 's' : ''}`}
                 </Button>
               </DialogFooter>
             </>

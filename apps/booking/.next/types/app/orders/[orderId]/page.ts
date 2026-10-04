@@ -1,4 +1,4 @@
-// File: /Users/mouhcineessafi/Desktop/JoyPlatform/Joy/apps/booking/src/app/orders/[orderId]/page.tsx
+// File: C:\Users\Mouhcine\Desktop\JoyMorocco\Joy\apps\booking\src\app\orders\[orderId]\page.tsx
 import * as entry from '../../../../../src/app/orders/[orderId]/page.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 
