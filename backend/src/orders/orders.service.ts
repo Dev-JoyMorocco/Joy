@@ -16,6 +16,18 @@ import { RoomTypeRulesService } from '../room-type-rules/room-type-rules.service
 import { NotificationsService } from '../notifications/notifications.service';
 import { EventsGateway } from '../events/events.gateway';
 
+/**
+ * Normalises a tour date to a 'YYYY-MM-DD' string for comparison.
+ * Postgres `date` columns come back as strings even though the entity types them as
+ * Date, and the DTO sends strings — so both shapes have to be handled.
+ */
+function toDateOnly(value: unknown): string | null {
+  if (!value) return null;
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return null;
+}
+
 // Allowed sort fields whitelist (security: prevent SQL injection)
 const ALLOWED_SORT_FIELDS = [
   'shopifyCreatedAt',
@@ -293,6 +305,30 @@ export class OrdersService {
     return order;
   }
 
+  /**
+   * The tour date drives the Processed status, in both directions:
+   *   past date   + New/Updated/Completed → Processed
+   *   future date + Processed             → Updated (the date was just moved forward)
+   *
+   * Canceled is terminal and never touched. Returns null when no change is needed.
+   * OrdersScheduler applies the same rule hourly for orders changed outside this path.
+   */
+  private resolveStatusForTourDate(
+    status: OrderStatus,
+    tourDate: string | null,
+  ): OrderStatus | null {
+    if (!tourDate || status === OrderStatus.CANCELED) return null;
+
+    // UTC day boundary, matching OrdersScheduler. Date-only strings compare correctly
+    // with <, so no Date parsing is involved.
+    const today = new Date().toISOString().split('T')[0];
+    const isPast = tourDate < today;
+
+    if (isPast && status !== OrderStatus.PROCESSED) return OrderStatus.PROCESSED;
+    if (!isPast && status === OrderStatus.PROCESSED) return OrderStatus.UPDATED;
+    return null;
+  }
+
   async update(
     id: string,
     updateOrderDto: UpdateOrderDto,
@@ -306,6 +342,25 @@ export class OrdersService {
       if (!updateOrderDto.status || updateOrderDto.status === OrderStatus.NEW) {
         updateOrderDto.status = OrderStatus.UPDATED;
         this.logger.debug(`Auto-changing status New → Updated for order ${order.shopifyOrderNumber}`);
+      }
+    }
+
+    // Keep status in sync the moment the tour date moves across today's boundary,
+    // rather than waiting for the hourly scheduler to notice. Applied before the
+    // change-tracking below so it lands in the order history like any other edit.
+    if (updateOrderDto.tourDate !== undefined) {
+      const newTourDate = toDateOnly(updateOrderDto.tourDate);
+      if (newTourDate !== toDateOnly(order.tourDate)) {
+        const resolved = this.resolveStatusForTourDate(
+          (updateOrderDto.status ?? order.status) as OrderStatus,
+          newTourDate,
+        );
+        if (resolved) {
+          this.logger.debug(
+            `Tour date moved to ${newTourDate} — status ${updateOrderDto.status ?? order.status} → ${resolved} for order ${order.shopifyOrderNumber}`,
+          );
+          updateOrderDto.status = resolved;
+        }
       }
     }
 
@@ -625,6 +680,97 @@ export class OrdersService {
     return {
       totalGroups: groups.length,
       totalDuplicates: groups.reduce((sum, g) => sum + g.duplicates.length, 0),
+      groups,
+    };
+  }
+
+  /**
+   * Finds bookings stored more than once that findDuplicates() cannot see.
+   *
+   * findDuplicates() groups on (shopifyOrderId, lineItemIndex), so it only catches
+   * exact re-inserts of the same key. It misses copies that landed under a different
+   * lineItemIndex or a different shopifyOrderId, which still show up to staff as the
+   * same booking repeated. This groups on the booking itself instead.
+   *
+   * Grouping on content alone would also flag legitimate rows: one Shopify order can
+   * genuinely hold two line items for the same customer, date and tour. The
+   * discriminator is shopifyLineItemId — if it repeats within a group, the same
+   * Shopify line really was written twice. Groups are therefore classified rather
+   * than pre-selected, and nothing is deleted here.
+   */
+  async findContentDuplicates(): Promise<{
+    totalGroups: number;
+    confirmedGroups: number;
+    possibleGroups: number;
+    groups: Array<{
+      customerName: string;
+      tourDate: string | null;
+      tourCode: string | null;
+      copies: number;
+      confirmed: boolean;
+      distinctShopifyOrderIds: number;
+      distinctShopifyLineItemIds: number;
+      createdSpanSeconds: number;
+      orders: Partial<Order>[];
+    }>;
+  }> {
+    const rows: Array<{
+      customerName: string;
+      tourDate: string | null;
+      tourCode: string | null;
+      copies: number;
+      distinct_order_ids: number;
+      distinct_line_item_ids: number;
+      span_seconds: number;
+      ids: string[];
+    }> = await this.ordersRepository.query(`
+      SELECT "customerName",
+             "tourDate",
+             "tourCode",
+             COUNT(*)::int                               AS copies,
+             COUNT(DISTINCT "shopifyOrderId")::int       AS distinct_order_ids,
+             COUNT(DISTINCT "shopifyLineItemId")::int    AS distinct_line_item_ids,
+             EXTRACT(EPOCH FROM (MAX("createdAt") - MIN("createdAt")))::int AS span_seconds,
+             array_agg(id ORDER BY "createdAt" ASC)      AS ids
+      FROM orders
+      WHERE status <> 'Canceled'
+      GROUP BY "customerName", "tourDate", "tourCode"
+      HAVING COUNT(*) > 1
+      ORDER BY COUNT(*) DESC, MIN("createdAt") DESC
+    `);
+
+    if (!rows.length) {
+      return { totalGroups: 0, confirmedGroups: 0, possibleGroups: 0, groups: [] };
+    }
+
+    const allIds = rows.flatMap((r) => r.ids);
+    const orders = await this.ordersRepository.find({
+      where: { id: In(allIds) },
+      select: [
+        'id', 'shopifyOrderId', 'shopifyOrderNumber', 'shopifyLineItemId',
+        'lineItemIndex', 'customerName', 'customerEmail', 'tourDate', 'tourCode',
+        'storeId', 'status', 'pax', 'createdAt',
+      ],
+    });
+    const orderMap = new Map(orders.map((o) => [o.id, o]));
+
+    const groups = rows.map((row) => ({
+      customerName: row.customerName,
+      tourDate: row.tourDate,
+      tourCode: row.tourCode,
+      copies: row.copies,
+      // The same Shopify line item written more than once — not a real multi-item order.
+      confirmed: row.distinct_line_item_ids < row.copies,
+      distinctShopifyOrderIds: row.distinct_order_ids,
+      distinctShopifyLineItemIds: row.distinct_line_item_ids,
+      createdSpanSeconds: row.span_seconds ?? 0,
+      orders: row.ids.map((id) => orderMap.get(id)!).filter(Boolean),
+    }));
+
+    return {
+      totalGroups: groups.length,
+      confirmedGroups: groups.filter((g) => g.confirmed).length,
+      possibleGroups: groups.filter((g) => !g.confirmed).length,
       groups,
     };
   }

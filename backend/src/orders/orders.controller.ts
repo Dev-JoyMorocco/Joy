@@ -76,6 +76,15 @@ export class OrdersController {
     return this.ordersService.findDuplicates();
   }
 
+  // Catches repeated bookings that 'duplicates' misses — copies stored under a
+  // different lineItemIndex or shopifyOrderId. Read-only; deletion still goes
+  // through the DELETE route below with explicitly chosen ids.
+  @Get('duplicates-by-content')
+  @Roles('Owner')
+  findContentDuplicates() {
+    return this.ordersService.findContentDuplicates();
+  }
+
   @Delete('duplicates')
   @Roles('Owner')
   @HttpCode(HttpStatus.OK)

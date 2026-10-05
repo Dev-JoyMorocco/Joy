@@ -410,15 +410,69 @@ export default function OrderDetailsPage() {
     }
   }
 
+  // Only these two are user-selectable. New / Updated / Processed are set by the
+  // backend from Shopify webhooks.
   const statuses: StatusValue[] = ['Completed', 'Canceled'];
 
-  const statusConfig: Record<StatusValue, string> = {
+  // Keyed loosely so an unexpected status from the API still resolves to a colour
+  // instead of undefined, which would strip the dot's class and leave it invisible.
+  const statusConfig: Record<string, string> = {
     New: 'bg-primary',
     Updated: 'bg-yellow-500',
     Completed: 'bg-green-500',
     Processed: 'bg-teal-500',
     Canceled: 'bg-red-500',
   };
+
+  // Rendered in both the desktop and mobile headers — kept as one function so the
+  // two can't drift apart again.
+  function renderStatusSelect() {
+    return (
+      <FormField
+        control={form.control}
+        name="status"
+        render={({ field }) => {
+          const value = (field.value || 'New') as StatusValue;
+          // The Select must contain an item matching the current value, or Radix has
+          // no selected item and the trigger renders blank. A backend-managed status
+          // is added as a disabled entry so it displays without becoming selectable.
+          const options: StatusValue[] = statuses.includes(value)
+            ? statuses
+            : [value, ...statuses];
+          return (
+            <FormItem>
+              <Select value={value} onValueChange={field.onChange}>
+                <FormControl>
+                  <SelectTrigger className="h-8 text-xs w-auto min-w-[120px]">
+                    <div className="flex items-center gap-2">
+                      <span className={cn('h-2 w-2 rounded-full shrink-0', statusConfig[value] ?? 'bg-muted-foreground')} />
+                      <span>{value}</span>
+                    </div>
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {options.map((s) => {
+                    const selectable = statuses.includes(s);
+                    return (
+                      <SelectItem key={s} value={s} disabled={!selectable}>
+                        <div className="flex items-center gap-2">
+                          <span className={cn('h-2 w-2 rounded-full', statusConfig[s] ?? 'bg-muted-foreground')} />
+                          <span>{s}</span>
+                          {!selectable && (
+                            <span className="text-[10px] text-muted-foreground">automatic</span>
+                          )}
+                        </div>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </FormItem>
+          );
+        }}
+      />
+    );
+  }
 
   if (invalidOrderId) {
     return (
@@ -584,34 +638,7 @@ export default function OrderDetailsPage() {
                           </Badge>
                         )}
 
-                        <FormField
-                          control={form.control}
-                          name="status"
-                          render={({ field }) => (
-                            <FormItem>
-                              <Select value={field.value} onValueChange={field.onChange}>
-                                <FormControl>
-                                  <SelectTrigger className="h-8 text-xs w-auto min-w-[120px]">
-                                    <div className="flex items-center gap-2">
-                                      <span className={cn('h-2 w-2 rounded-full shrink-0', statusConfig[field.value])} />
-                                      <span>{field.value}</span>
-                                    </div>
-                                  </SelectTrigger>
-                                </FormControl>
-                                <SelectContent>
-                                  {statuses.map((s) => (
-                                    <SelectItem key={s} value={s}>
-                                      <div className="flex items-center gap-2">
-                                        <span className={cn('h-2 w-2 rounded-full', statusConfig[s])} />
-                                        <span>{s}</span>
-                                      </div>
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </FormItem>
-                          )}
-                        />
+                        {renderStatusSelect()}
 
                         <Button
                           type="button"
@@ -646,34 +673,7 @@ export default function OrderDetailsPage() {
                         </Badge>
                       )}
 
-                      <FormField
-                        control={form.control}
-                        name="status"
-                        render={({ field }) => (
-                          <FormItem>
-                            <Select value={field.value} onValueChange={field.onChange}>
-                              <FormControl>
-                                <SelectTrigger className="h-8 text-xs w-auto min-w-[120px]">
-                                  <div className="flex items-center gap-2">
-                                    <span className={cn('h-2 w-2 rounded-full shrink-0', statusConfig[field.value])} />
-                                    <span>{field.value}</span>
-                                  </div>
-                                </SelectTrigger>
-                              </FormControl>
-                              <SelectContent>
-                                {statuses.map((s) => (
-                                  <SelectItem key={s} value={s}>
-                                    <div className="flex items-center gap-2">
-                                      <span className={cn('h-2 w-2 rounded-full', statusConfig[s])} />
-                                      <span>{s}</span>
-                                    </div>
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </FormItem>
-                        )}
-                      />
+                      {renderStatusSelect()}
 
                       {/* Mobile save */}
                       <Button type="submit" size="sm" disabled={isSaving || !isDirty} className="ml-auto">
