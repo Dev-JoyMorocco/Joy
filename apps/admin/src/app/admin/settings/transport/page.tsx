@@ -173,6 +173,13 @@ export default function TransportSettingsPage() {
                         <Label htmlFor="code" className="text-right">Code</Label>
                         <Input id="code" value={formState.code} onChange={e => setFormState(s => ({...s, code: e.target.value}))} className="col-span-3" />
                     </div>
+                    {editingTransport && formState.code?.trim() && formState.code.trim() !== editingTransport.code && (
+                        <p className="col-span-4 text-xs text-muted-foreground -mt-2">
+                            Renaming the code to <strong className="text-foreground">{formState.code.trim()}</strong> also
+                            updates every order and driver account assigned to{' '}
+                            <strong className="text-foreground">{editingTransport.code}</strong>.
+                        </p>
+                    )}
                     <div className="grid grid-cols-4 items-center gap-4">
                         <Label htmlFor="name" className="text-right">Name</Label>
                         <Input id="name" value={formState.name} onChange={e => setFormState(s => ({...s, name: e.target.value}))} className="col-span-3" />

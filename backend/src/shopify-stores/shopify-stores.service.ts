@@ -1,4 +1,4 @@
-import { Injectable, Logger, forwardRef, Inject } from '@nestjs/common';
+import { Injectable, Logger, forwardRef, Inject, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ShopifyStore, StoreStatus } from './entities/shopify-store.entity';
@@ -40,6 +40,25 @@ export class ShopifyStoresService {
     const store = await this.findOne(id);
     const wasInactive = !store.isActive;
 
+    // A store's internalName is the key that orders, tour mappings and user
+    // store-access lists refer to it by. Renaming it is therefore a data
+    // migration, not a field edit, and has to happen in one transaction.
+    const oldName = store.internalName;
+    const newName = updateDto.internalName?.trim();
+    const isRename = !!newName && newName !== oldName;
+
+    if (isRename) {
+      const taken = await this.shopifyStoresRepository.findOne({
+        where: { internalName: newName },
+      });
+      if (taken) {
+        throw new ConflictException(
+          `Another store already uses the name "${newName}". Store names must be unique.`,
+        );
+      }
+      return this.renameStore(store, newName!);
+    }
+
     Object.assign(store, updateDto);
     const updatedStore = await this.shopifyStoresRepository.save(store);
 
@@ -56,6 +75,58 @@ export class ShopifyStoresService {
     }
 
     return updatedStore;
+  }
+
+  /**
+   * Renames a store and carries every reference with it.
+   *
+   * `orders.storeId`, `tour_code_mappings.storeId` and the transport references
+   * follow automatically — they are foreign keys declared ON UPDATE CASCADE
+   * (see the AddReferentialIntegrity migration), so Postgres rewrites them in
+   * this same transaction.
+   *
+   * `users.accessibleShopifyStores` does NOT, because it is a JSON array of
+   * names rather than a foreign key, and no constraint can reach inside it. It
+   * is rewritten here by hand. Were it missed, a travel agent would silently
+   * lose access to the store the morning after a rename.
+   */
+  private async renameStore(store: ShopifyStore, newName: string): Promise<ShopifyStore> {
+    const oldName = store.internalName;
+
+    return this.shopifyStoresRepository.manager.transaction(async (manager) => {
+      store.internalName = newName;
+      const saved = await manager.save(ShopifyStore, store);
+
+      // Rewrite the name inside every user's store-access list.
+      const result = await manager.query(
+        `
+        UPDATE "users" u
+           SET "accessibleShopifyStores" = sub.arr
+          FROM (
+            SELECT u2.id,
+                   jsonb_agg(
+                     CASE WHEN elem #>> '{}' = $1 THEN to_jsonb($2::text) ELSE elem END
+                     ORDER BY ord
+                   ) AS arr
+              FROM "users" u2,
+                   LATERAL jsonb_array_elements(u2."accessibleShopifyStores")
+                     WITH ORDINALITY AS t(elem, ord)
+             WHERE u2."accessibleShopifyStores" ? $1
+             GROUP BY u2.id
+          ) sub
+         WHERE u.id = sub.id
+        `,
+        [oldName, newName],
+      );
+
+      const usersTouched = Array.isArray(result) ? result.length : (result?.[1] ?? 0);
+      this.logger.log(
+        `✏️ Renamed store "${oldName}" → "${newName}". ` +
+        `Orders and tour mappings followed via cascade; ${usersTouched} user access list(s) rewritten.`,
+      );
+
+      return saved;
+    });
   }
 
   async toggleStatus(id: string): Promise<ShopifyStore> {

@@ -12,6 +12,6 @@ export default new DataSource({
   database: process.env.DB_DATABASE || 'joy_morocco',
   entities: ['src/**/*.entity.ts'],
   migrations: ['src/database/migrations/*.ts'],
-  synchronize: true,
+  synchronize: false, // migrations own the schema — see database.config.ts
   logging: true, // ⭐ Add this to see SQL logs
 });

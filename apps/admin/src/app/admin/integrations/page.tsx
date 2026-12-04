@@ -17,6 +17,9 @@ import { useShopifyStores } from "@/lib/hooks";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api-client";
+import { STORE_COLORS, type StoreColor } from "@/lib/types";
+import { STORE_COLOR_CLASSES, resolveStoreColor } from "@/lib/store-colors";
+import { cn } from "@/lib/utils";
 import { useAuthContext } from "@/context/AuthContext";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
@@ -57,6 +60,8 @@ export default function IntegrationsPage() {
 
   const [editingStore, setEditingStore] = useState<ShopifyStore | null>(null);
   const [editCreds, setEditCreds] = useState({ accessToken: '', webhookSecret: ''});
+  const [editName, setEditName] = useState('');
+  const [editColor, setEditColor] = useState<StoreColor | null>(null);
 
   const [deletingStore, setDeletingStore] = useState<ShopifyStore | null>(null);
   const [storeToDelete, setStoreToDelete] = useState<ShopifyStore | null>(null);
@@ -74,6 +79,11 @@ export default function IntegrationsPage() {
   useEffect(() => {
     if (!editingStore) {
         setEditCreds({ accessToken: '', webhookSecret: ''});
+        setEditName('');
+        setEditColor(null);
+    } else {
+        setEditName(editingStore.internalName);
+        setEditColor((editingStore.color as StoreColor | null) ?? null);
     }
   }, [editingStore]);
   
@@ -107,9 +117,36 @@ export default function IntegrationsPage() {
   
   const handleSave = async () => {
     if (!editingStore) return;
+
+    const trimmedName = editName.trim();
+    const isRename = !!trimmedName && trimmedName !== editingStore.internalName;
+
+    if (!trimmedName) {
+      toast({ variant: 'destructive', title: 'Name required', description: 'The internal name cannot be empty.' });
+      return;
+    }
+
     try {
-        await api.stores.update(editingStore.id, editCreds);
-        toast({ title: "Credentials Saved", description: `Credentials for ${editingStore?.internalName} have been updated.` });
+        // Only send a credential that was actually typed — the inputs start blank
+        // and an empty string would otherwise wipe the stored token.
+        const payload: Record<string, string | null> = {};
+        if (editCreds.accessToken) payload.accessToken = editCreds.accessToken;
+        if (editCreds.webhookSecret) payload.webhookSecret = editCreds.webhookSecret;
+        if (isRename) payload.internalName = trimmedName;
+        if (editColor !== ((editingStore.color as StoreColor | null) ?? null)) payload.color = editColor;
+
+        if (Object.keys(payload).length === 0) {
+          setEditingStore(null);
+          return;
+        }
+
+        await api.stores.update(editingStore.id, payload);
+        toast({
+          title: isRename ? 'Store renamed' : 'Credentials saved',
+          description: isRename
+            ? `"${editingStore.internalName}" is now "${trimmedName}". Every order, tour mapping and user access list was updated with it.`
+            : `Credentials for ${editingStore.internalName} have been updated.`,
+        });
         setEditingStore(null);
         notifyStoresUpdated(); // ⭐ CHANGED: Use helper
     } catch (e: any) {
@@ -232,7 +269,12 @@ export default function IntegrationsPage() {
                         <TableBody>
                         {isLoading ? renderSkeleton() : stores.map(store => (
                             <TableRow key={store.id}>
-                                <TableCell className="font-medium">{store.internalName}</TableCell>
+                                <TableCell className="font-medium">
+                                        <span className={cn(
+                                            'inline-flex items-center rounded-full border px-1.5 leading-5 text-[11px] font-semibold uppercase tracking-wide',
+                                            resolveStoreColor(store.internalName, (store as any).color),
+                                        )}>{store.internalName}</span>
+                                    </TableCell>
                                 <TableCell>{store.shopifyDomain}</TableCell>
                                 <TableCell className="hidden sm:table-cell">{store.apiVersion}</TableCell>
                                 <TableCell>
@@ -249,7 +291,7 @@ export default function IntegrationsPage() {
                                         </Button>
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent align="end">
-                                            <DropdownMenuItem onClick={() => setEditingStore(store)}>Edit Credentials</DropdownMenuItem>
+                                            <DropdownMenuItem onClick={() => setEditingStore(store)}>Edit store</DropdownMenuItem>
                                             <DropdownMenuItem
                                               className={store.status === 'active' ? 'text-destructive focus:text-destructive' : ''}
                                               onClick={() => setDeletingStore(store)}
@@ -356,9 +398,9 @@ export default function IntegrationsPage() {
         <Dialog open={!!editingStore} onOpenChange={(isOpen) => !isOpen && setEditingStore(null)}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>Edit Credentials for {editingStore?.internalName}</DialogTitle>
+                    <DialogTitle>Edit {editingStore?.internalName}</DialogTitle>
                     <DialogDescription>
-                        Update the access token and webhook key for this store.
+                        Rename the store, or replace its access token and webhook key. Leave a key blank to keep the one already stored.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
@@ -366,7 +408,63 @@ export default function IntegrationsPage() {
                         <Label htmlFor="edit-name" className="text-right">
                             Internal Name
                         </Label>
-                        <Input id="edit-name" value={editingStore?.internalName || ''} className="col-span-3" disabled />
+                        <Input
+                            id="edit-name"
+                            value={editName}
+                            className="col-span-3"
+                            onChange={(e) => setEditName(e.target.value)}
+                        />
+                    </div>
+                    {editingStore && editName.trim() && editName.trim() !== editingStore.internalName && (
+                        <p className="col-span-4 text-xs text-muted-foreground -mt-2">
+                            Renaming to <strong className="text-foreground">{editName.trim()}</strong> also updates every
+                            order, tour mapping and user access list that refers to{' '}
+                            <strong className="text-foreground">{editingStore.internalName}</strong>.
+                        </p>
+                    )}
+                    <div className="grid grid-cols-4 items-start gap-4">
+                        <Label className="text-right pt-2">Badge Colour</Label>
+                        <div className="col-span-3 space-y-2">
+                            <div className="flex flex-wrap gap-1.5">
+                                {STORE_COLORS.map((c) => (
+                                    <button
+                                        key={c}
+                                        type="button"
+                                        aria-label={c}
+                                        aria-pressed={editColor === c}
+                                        onClick={() => setEditColor(c)}
+                                        className={cn(
+                                            'h-7 w-7 rounded-md border-2 transition-transform',
+                                            STORE_COLOR_CLASSES[c],
+                                            editColor === c
+                                                ? 'ring-2 ring-offset-2 ring-primary ring-offset-background scale-105'
+                                                : 'hover:scale-105',
+                                        )}
+                                    />
+                                ))}
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <span className="text-xs text-muted-foreground">Preview</span>
+                                <span className={cn(
+                                    'inline-flex items-center rounded-full border px-1.5 leading-5 text-[11px] font-semibold uppercase tracking-wide',
+                                    resolveStoreColor(editName || editingStore?.internalName, editColor),
+                                )}>
+                                    {editName || editingStore?.internalName || 'STORE'}
+                                </span>
+                                {editColor !== null && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditColor(null)}
+                                        className="text-xs text-muted-foreground underline hover:text-foreground"
+                                    >
+                                        Reset to automatic
+                                    </button>
+                                )}
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                                Shown beside every order from this store. Left automatic, a colour is picked from the store name.
+                            </p>
+                        </div>
                     </div>
                     <div className="grid grid-cols-4 items-center gap-4">
                         <Label htmlFor="edit-domain" className="text-right">
@@ -389,7 +487,7 @@ export default function IntegrationsPage() {
                 </div>
                  <DialogFooter>
                     <Button variant="outline" onClick={() => setEditingStore(null)}>Cancel</Button>
-                    <Button onClick={handleSave}>Save Credentials</Button>
+                    <Button onClick={handleSave}>Save changes</Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
