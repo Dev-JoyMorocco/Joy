@@ -30,6 +30,20 @@ jobs:
       - name: Install
         run: npm ci
 
+      # The backend is outside the npm workspace and its Docker build context is
+      # backend/ alone, so @joy/* cannot resolve here — not at compile time and
+      # not in the image. It typechecks locally only when a root install happens
+      # to have left a symlink behind, which is how one slipped through.
+      - name: No workspace imports in backend
+        run: |
+          found=$(grep -rnE "(from|require\()[[:space:]]*['\"]@joy/" src --include='*.ts' || true)
+          if [ -n "$found" ]; then
+            echo "::error::The backend cannot import workspace packages:"
+            echo "$found"
+            exit 1
+          fi
+          echo "No workspace imports."
+
       - name: Typecheck
         run: npm run typecheck
 

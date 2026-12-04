@@ -384,6 +384,10 @@ export interface UpdateShopifyStoreDto {
  * The colours a store badge can be set to, shared so Admin and Booking agree on
  * the vocabulary.
  *
+ * The backend keeps its own copy in backend/src/shopify-stores/dto/store-colors.ts
+ * and cannot import this one: it is outside the npm workspace and its Docker
+ * build context is backend/ alone. Keep the two lists identical.
+ *
  * Only the NAMES live here. Each app maps them to its own Tailwind classes,
  * because Tailwind only scans files under an app's own src/ — a class string
  * written in this package would be stripped from the build and the badge would

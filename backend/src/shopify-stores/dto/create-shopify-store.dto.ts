@@ -1,5 +1,5 @@
 import { IsString, IsOptional, IsEnum, IsNotEmpty, IsIn } from 'class-validator';
-import { STORE_COLORS } from '@joy/shared/types';
+import { STORE_COLORS } from './store-colors';
 import { StoreStatus } from '../entities/shopify-store.entity';
 
 export class CreateShopifyStoreDto {
