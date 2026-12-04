@@ -2,29 +2,38 @@ import { MigrationInterface, QueryRunner, TableColumn } from "typeorm";
 
 export class AddWebhookSecretToStores1770305298905 implements MigrationInterface {
     public async up(queryRunner: QueryRunner): Promise<void> {
+        // Same reason as AddOrderHistory: `synchronize: true` already added these
+        // columns on existing databases, and adding them twice throws. Each one is
+        // added only when missing, so this is safe on both new and existing schemas.
+        const addIfMissing = async (column: TableColumn) => {
+            if (!(await queryRunner.hasColumn('shopify_stores', column.name))) {
+                await queryRunner.addColumn('shopify_stores', column);
+            }
+        };
+
         // Add webhookSecret column
-        await queryRunner.addColumn('shopify_stores', new TableColumn({
+        await addIfMissing(new TableColumn({
             name: 'webhookSecret',
             type: 'varchar',
             isNullable: true,
         }));
 
         // Add lastSyncedAt column
-        await queryRunner.addColumn('shopify_stores', new TableColumn({
+        await addIfMissing(new TableColumn({
             name: 'lastSyncedAt',
             type: 'timestamp',
             isNullable: true,
         }));
 
         // Add lastOrderFetchedAt column
-        await queryRunner.addColumn('shopify_stores', new TableColumn({
+        await addIfMissing(new TableColumn({
             name: 'lastOrderFetchedAt',
             type: 'timestamp',
             isNullable: true,
         }));
 
         // Add initialSyncCompleted column
-        await queryRunner.addColumn('shopify_stores', new TableColumn({
+        await addIfMissing(new TableColumn({
             name: 'initialSyncCompleted',
             type: 'boolean',
             default: false,

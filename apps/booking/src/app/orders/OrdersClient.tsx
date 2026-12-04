@@ -68,6 +68,8 @@ import TourCell from '@/components/orders/TourCell';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { Badge } from '@/components/ui/badge';
 import { useLocalStorage } from '@/hooks/use-local-storage';
+import { resolveStoreColor } from '@/lib/store-colors';
+import type { StoreColor } from '@/lib/types';
 import { Loader2 } from 'lucide-react';
 
 const formatCurrency = (amount: number) =>
@@ -81,8 +83,29 @@ function toISODateOnly(d?: Date) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+/**
+ * Store badge. The colour is whatever was chosen for that store in Admin
+ * (Integrations → Edit store); stores with no colour set fall back to one
+ * derived from the name, so a newly connected store is still distinguishable
+ * before anyone picks one.
+ */
+const StoreBadge = ({ storeId, color }: { storeId?: string; color?: StoreColor | null }) => {
+  if (!storeId) return null;
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        'text-[11px] font-semibold uppercase tracking-wide px-1.5 py-0 leading-5',
+        resolveStoreColor(storeId, color),
+      )}
+    >
+      {storeId}
+    </Badge>
+  );
+};
+
 // Mobile Order Card
-const OrderCard = ({ order, allOrders }: { order: Order, allOrders: Order[] }) => {
+const OrderCard = ({ order, allOrders, storeColors }: { order: Order, allOrders: Order[], storeColors: Record<string, StoreColor | null> }) => {
     const router = useRouter();
 
     const getStatusColor = (status?: Order['status']) => {
@@ -113,7 +136,9 @@ const OrderCard = ({ order, allOrders }: { order: Order, allOrders: Order[] }) =
     return (
         <Card className="hover:bg-muted/50 cursor-pointer" onClick={handleCardClick}>
             <CardHeader className="flex-row items-start justify-between gap-4 pb-3">
-                <div className="flex-1 space-y-1.5">
+                <div className="flex-1 space-y-1.5 min-w-0">
+                    {/* Store on the first line, order number beneath it */}
+                    <div><StoreBadge storeId={(order as any).storeId} color={storeColors[(order as any).storeId]} /></div>
                     {order.shopifyOrderNumber && (
                         <div className="text-xs font-medium text-muted-foreground">{order.shopifyOrderNumber}</div>
                     )}
@@ -248,6 +273,15 @@ export default function OrdersClient() {
   });
 
   const { stores: shopifyStores, error: storesError } = useShopifyStores();
+
+  // internalName -> the colour chosen in Admin (null = derive it from the name)
+  const storeColors = React.useMemo(
+    () =>
+      Object.fromEntries(
+        (shopifyStores ?? []).map((s: any) => [s.internalName, (s.color ?? null) as StoreColor | null]),
+      ) as Record<string, StoreColor | null>,
+    [shopifyStores],
+  );
   const { transportTypes: allTransportTypes, error: transportsError } = useTransportTypes(false);
 
   // KPI stats (independent from current filter state)
@@ -554,9 +588,9 @@ export default function OrdersClient() {
       cell: ({ row }) => {
         const order = row.original as any;
         return (
-          <div>
+          <div className="space-y-1">
             <div className="font-medium">{order.shopifyOrderNumber}</div>
-            <div className="text-xs text-muted-foreground hidden md:block">{order.storeId}</div>
+            <div className="hidden md:block"><StoreBadge storeId={order.storeId} color={storeColors[order.storeId]} /></div>
           </div>
         );
       },
@@ -1206,7 +1240,7 @@ export default function OrdersClient() {
             {isMobile ? (
                 <div className="space-y-4">
                     {isLoading ? renderMobileSkeleton() : orders.map(order => (
-                        <OrderCard key={order.id} order={order} allOrders={orders} />
+                        <OrderCard key={order.id} order={order} allOrders={orders} storeColors={storeColors} />
                     ))}
                     {(!isLoading && orders.length === 0) && (
                         <div className="text-center text-muted-foreground py-12">No results.</div>

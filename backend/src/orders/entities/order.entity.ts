@@ -48,7 +48,9 @@ export enum FinancialStatus {
 }
 
 @Entity('orders')
-@Index(['shopifyOrderId', 'lineItemIndex'])
+// One order row = one Shopify line item. Enforced in the database by
+// AddOrderUniqueConstraint; a retried webhook can no longer file a second copy.
+@Index(['shopifyOrderId', 'lineItemIndex'], { unique: true })
 @Index(['tourDate', 'status'])
 @Index(['storeId', 'status'])
 export class Order {

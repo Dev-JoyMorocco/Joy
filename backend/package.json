@@ -34,7 +34,9 @@
     "count-orders": "ts-node src/scripts/count-orders.ts",
     "reset-orders": "ts-node src/scripts/reset-orders.ts",
     "seed-automation": "ts-node src/database/seeds/seed-automation-data.ts",
-    "test-auto": "ts-node src/scripts/test-auto-assignment.ts"
+    "test-auto": "ts-node src/scripts/test-auto-assignment.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint:check": "eslint \"{src,apps,libs,test}/**/*.ts\""
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

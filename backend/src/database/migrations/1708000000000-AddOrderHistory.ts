@@ -2,6 +2,14 @@ import { MigrationInterface, QueryRunner, Table, TableIndex, TableForeignKey } f
 
 export class AddOrderHistory1708000000000 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // This schema was originally created by `synchronize: true`, so on existing
+    // databases the table is already present and this migration has never been
+    // recorded as run. Re-creating it would throw and, because migrations now
+    // run at startup, take the backend down. Skip when it already exists.
+    if (await queryRunner.hasTable('order_history')) {
+      return;
+    }
+
     await queryRunner.createTable(
       new Table({
         name: 'order_history',

@@ -119,7 +119,24 @@ export class WebhooksService {
           shopifyMetadata: { productType: lineItem.productType, metafields: productMetafields },
         };
 
-        const createdOrder = await this.ordersService.create(orderDto as any);
+        let createdOrder: any;
+        try {
+          createdOrder = await this.ordersService.create(orderDto as any);
+        } catch (e: any) {
+          // 23505 = unique_violation on (shopifyOrderId, lineItemIndex).
+          // Another delivery of this same webhook won the race and filed the line
+          // item first. That is the constraint doing its job, not a failure —
+          // acknowledge it so Shopify stops retrying.
+          if (e?.code === '23505' || /duplicate key value/i.test(e?.message ?? '')) {
+            this.logger.warn(
+              `⚠️ Line item ${lineItem.shopifyLineItemId} of order ${parsedOrder.shopifyOrderId} ` +
+              `was already filed by a concurrent delivery — skipping`,
+            );
+            continue;
+          }
+          throw e;
+        }
+
         webhookLog.processedOrderId = createdOrder.id;
         this.logger.log(`✅ Created order ${createdOrder.id} from line item ${lineItem.shopifyLineItemId}`);
 

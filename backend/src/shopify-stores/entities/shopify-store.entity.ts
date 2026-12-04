@@ -46,6 +46,14 @@ export class ShopifyStore {
   @Column({ nullable: true })
   primaryLocale: string; // e.g. "en", "es", "fr" — fetched from Shopify shop API
 
+  /**
+   * Badge colour shown beside orders from this store, chosen in Admin.
+   * Null means "derive it from the name", which is what every store did before
+   * this was settable — so existing stores keep the colour staff already know.
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  color: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

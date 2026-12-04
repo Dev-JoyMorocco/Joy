@@ -11,44 +11,59 @@ export class WebhooksController {
 
   constructor(private readonly webhooksService: WebhooksService) {}
 
+  /**
+   * Acknowledge first, process after.
+   *
+   * Shopify waits 5 seconds for a webhook response and re-delivers the order if
+   * it does not get one. Processing calls back out to Shopify several times —
+   * store locale, product metafields, itinerary — so it routinely passed that
+   * limit, and the re-delivery arrived while the first run was still working,
+   * before anything had been written. That is what filed bookings twice.
+   *
+   * Returning immediately removes the retry entirely. If background processing
+   * then fails, the raw payload is in webhook_logs and the six-hourly sync
+   * re-files anything missing.
+   */
+  private processInBackground(label: string, work: Promise<unknown>): void {
+    work.catch((error) => {
+      this.logger.error(`❌ ${label} failed after acknowledgement: ${error?.message}`, error?.stack);
+    });
+  }
+
   @Post('orders/create')
   @HttpCode(200)
   @UseGuards(ShopifyWebhookGuard)
-  async handleOrderCreate(
+  handleOrderCreate(
     @Body() payload: any,
     @Headers('x-shopify-shop-domain') shopDomain: string,
   ) {
     this.logger.log(`📩 Webhook received: orders/create from ${shopDomain}`);
     this.logger.log(`📦 Order ID: ${payload?.id}, Order #: ${payload?.name}`);
-    
-    try {
-      await this.webhooksService.handleOrderCreate(payload, shopDomain);
-      this.logger.log('✅ Order created successfully');
-      return { success: true, message: 'Order created successfully' };
-    } catch (error) {
-      this.logger.error(`❌ Error creating order: ${error.message}`);
-      throw error;
-    }
+
+    this.processInBackground(
+      `orders/create ${payload?.id}`,
+      this.webhooksService.handleOrderCreate(payload, shopDomain),
+    );
+
+    return { success: true, message: 'Order accepted' };
   }
 
   @Post('orders/updated')
   @HttpCode(200)
   @UseGuards(ShopifyWebhookGuard)
-  async handleOrderUpdate(
+  handleOrderUpdate(
     @Body() payload: any,
     @Headers('x-shopify-shop-domain') shopDomain: string,
   ) {
     this.logger.log(`📩 Webhook received: orders/updated from ${shopDomain}`);
     this.logger.log(`📦 Order ID: ${payload?.id}, Order #: ${payload?.name}`);
-    
-    try {
-      await this.webhooksService.handleOrderUpdate(payload, shopDomain);
-      this.logger.log('✅ Order updated successfully');
-      return { success: true, message: 'Order updated successfully' };
-    } catch (error) {
-      this.logger.error(`❌ Error updating order: ${error.message}`);
-      throw error;
-    }
+
+    this.processInBackground(
+      `orders/updated ${payload?.id}`,
+      this.webhooksService.handleOrderUpdate(payload, shopDomain),
+    );
+
+    return { success: true, message: 'Order accepted' };
   }
 
   @Post('backfill')
