@@ -3,9 +3,10 @@ import type { StoreColor } from '@/lib/types';
 /**
  * Tailwind classes for each store badge colour.
  *
- * These live inside the app's own src/ because Tailwind only scans the globs in
- * tailwind.config.ts ('./src/**'). A class string written in packages/shared
- * would be stripped from the build and the badge would render unstyled.
+ * These live inside the app's own src/ because Tailwind only scans that folder
+ * (see the content globs in tailwind.config.ts). A class string written in
+ * packages/shared would be stripped from the build and the badge would render
+ * unstyled — silently, since a missing class is not an error.
  *
  * The colour NAMES are shared (STORE_COLORS in @joy/shared/types) so Admin and
  * Booking cannot drift apart; only the styling is per-app.

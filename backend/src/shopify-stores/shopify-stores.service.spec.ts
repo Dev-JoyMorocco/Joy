@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, InternalServerErrorException } from '@nestjs/common';
 import { ShopifyStoresService } from './shopify-stores.service';
 import { ShopifyStore } from './entities/shopify-store.entity';
 
@@ -97,5 +97,68 @@ describe('ShopifyStoresService — renaming a store', () => {
     await service.update('store-uuid', { internalName: '  EN  ' } as any);
 
     expect(repo.manager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('keeps the rest of the form when the name changes too', async () => {
+    // Renaming took an early return that only wrote internalName, so a colour
+    // picked in the same dialog was dropped with no error shown.
+    await service.update('store-uuid', { internalName: 'EN-UK', color: 'violet' } as any);
+
+    expect(manager.save).toHaveBeenCalledWith(
+      ShopifyStore,
+      expect.objectContaining({ internalName: 'EN-UK', color: 'violet' }),
+    );
+  });
+
+  it('never expands a store-access list that is not an array', async () => {
+    // jsonb_array_elements raises on 'null', '{}' or a bare string. In a lateral
+    // join it runs for every user row before WHERE filters any out, so one bad
+    // row failed the whole rename with a bare 500.
+    await service.update('store-uuid', { internalName: 'EN-UK' } as any);
+
+    const [sql] = manager.query.mock.calls[0];
+    expect(sql).toMatch(/jsonb_typeof\("accessibleShopifyStores"\)\s*=\s*'array'/i);
+    expect(sql).not.toMatch(/LATERAL/i);
+  });
+
+  describe('reports why a save failed', () => {
+    const fail = (error: any) => {
+      manager.save.mockRejectedValue(error);
+      repo.save.mockRejectedValue(error);
+    };
+
+    it('turns a unique violation into a name clash, not a 500', async () => {
+      fail(Object.assign(new Error('duplicate key'), { code: '23505' }));
+
+      await expect(
+        service.update('store-uuid', { internalName: 'ES' } as any),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('says the database is behind when a column is missing', async () => {
+      fail(
+        Object.assign(new Error('column "color" does not exist'), {
+          code: '42703',
+          detail: 'column "color" of relation "shopify_stores" does not exist',
+        }),
+      );
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+
+      await expect(
+        service.update('store-uuid', { color: 'violet' } as any),
+      ).rejects.toThrow(/Redeploy the backend so its migrations run/);
+    });
+
+    it('still names the cause for anything else', async () => {
+      fail(new Error('connection terminated unexpectedly'));
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+
+      const caught = await service
+        .update('store-uuid', { accessToken: 'shpat_x' } as any)
+        .catch((e) => e);
+
+      expect(caught).toBeInstanceOf(InternalServerErrorException);
+      expect(caught.message).toContain('connection terminated unexpectedly');
+    });
   });
 });
