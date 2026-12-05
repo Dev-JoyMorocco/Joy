@@ -1,4 +1,13 @@
-import { Injectable, Logger, forwardRef, Inject, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  forwardRef,
+  Inject,
+  ConflictException,
+  NotFoundException,
+  InternalServerErrorException,
+  HttpException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ShopifyStore, StoreStatus } from './entities/shopify-store.entity';
@@ -37,6 +46,52 @@ export class ShopifyStoresService {
   }
 
   async update(id: string, updateDto: UpdateShopifyStoreDto): Promise<ShopifyStore> {
+    try {
+      return await this.applyUpdate(id, updateDto);
+    } catch (error) {
+      throw this.explainFailure(error, updateDto);
+    }
+  }
+
+  /**
+   * Turns a driver-level failure into something the Admin dialog can show.
+   *
+   * Everything that is not an HttpException reached the browser as
+   * `{"statusCode":500,"message":"Internal server error"}`, which named neither
+   * the field nor the cause — so a taken name, a column the database has not
+   * been migrated for, and a genuine fault all looked the same on screen.
+   */
+  private explainFailure(error: any, updateDto: UpdateShopifyStoreDto): any {
+    if (error instanceof HttpException) return error;
+
+    const code = error?.code;
+    const detail = error?.detail || error?.message || 'unknown error';
+
+    if (code === '23505') {
+      return new ConflictException(
+        `Another store already uses the name "${updateDto.internalName}". Store names must be unique.`,
+      );
+    }
+
+    if (code === '42703') {
+      // e.g. shopify_stores.color before the AddStoreColor migration has run.
+      return new InternalServerErrorException(
+        `The database is missing a column this version of the API writes (${detail}). ` +
+        `Redeploy the backend so its migrations run, then try again.`,
+      );
+    }
+
+    if (code === '23503') {
+      return new ConflictException(
+        `Something still refers to this store and blocked the change (${detail}).`,
+      );
+    }
+
+    this.logger.error(`❌ Store update failed: ${detail}`, error?.stack);
+    return new InternalServerErrorException(`Could not save the store: ${detail}`);
+  }
+
+  private async applyUpdate(id: string, updateDto: UpdateShopifyStoreDto): Promise<ShopifyStore> {
     const store = await this.findOne(id);
     const wasInactive = !store.isActive;
 
@@ -56,7 +111,7 @@ export class ShopifyStoresService {
           `Another store already uses the name "${newName}". Store names must be unique.`,
         );
       }
-      return this.renameStore(store, newName!);
+      return this.renameStore(store, newName!, updateDto);
     }
 
     Object.assign(store, updateDto);
@@ -90,36 +145,48 @@ export class ShopifyStoresService {
    * is rewritten here by hand. Were it missed, a travel agent would silently
    * lose access to the store the morning after a rename.
    */
-  private async renameStore(store: ShopifyStore, newName: string): Promise<ShopifyStore> {
+  private async renameStore(
+    store: ShopifyStore,
+    newName: string,
+    updateDto: UpdateShopifyStoreDto,
+  ): Promise<ShopifyStore> {
     const oldName = store.internalName;
 
     return this.shopifyStoresRepository.manager.transaction(async (manager) => {
+      // The rest of the form is saved in the same write. Renaming used to take
+      // this path and return early, so a colour picked in the same dialog was
+      // dropped without a word.
+      Object.assign(store, updateDto);
       store.internalName = newName;
       const saved = await manager.save(ShopifyStore, store);
 
       // Rewrite the name inside every user's store-access list.
-      const result = await manager.query(
+      //
+      // Written as a correlated subquery rather than a lateral join on purpose:
+      // jsonb_array_elements raises on a value that is not an array, and in a
+      // join it runs for every user row before WHERE can filter any out — so a
+      // single row holding 'null' or '{}' would fail the whole rename. In this
+      // form the subquery only runs for rows WHERE already accepted, and both
+      // of those tests are safe on any jsonb value.
+      const touched: Array<{ id: string }> = await manager.query(
         `
-        UPDATE "users" u
-           SET "accessibleShopifyStores" = sub.arr
-          FROM (
-            SELECT u2.id,
-                   jsonb_agg(
-                     CASE WHEN elem #>> '{}' = $1 THEN to_jsonb($2::text) ELSE elem END
-                     ORDER BY ord
-                   ) AS arr
-              FROM "users" u2,
-                   LATERAL jsonb_array_elements(u2."accessibleShopifyStores")
-                     WITH ORDINALITY AS t(elem, ord)
-             WHERE u2."accessibleShopifyStores" ? $1
-             GROUP BY u2.id
-          ) sub
-         WHERE u.id = sub.id
+        UPDATE "users"
+           SET "accessibleShopifyStores" = (
+             SELECT jsonb_agg(
+                      CASE WHEN elem #>> '{}' = $1 THEN to_jsonb($2::text) ELSE elem END
+                      ORDER BY ord
+                    )
+               FROM jsonb_array_elements("users"."accessibleShopifyStores")
+                 WITH ORDINALITY AS t(elem, ord)
+           )
+         WHERE jsonb_typeof("accessibleShopifyStores") = 'array'
+           AND "accessibleShopifyStores" ? $1
+        RETURNING "id"
         `,
         [oldName, newName],
       );
 
-      const usersTouched = Array.isArray(result) ? result.length : (result?.[1] ?? 0);
+      const usersTouched = Array.isArray(touched) ? touched.length : 0;
       this.logger.log(
         `✏️ Renamed store "${oldName}" → "${newName}". ` +
         `Orders and tour mappings followed via cascade; ${usersTouched} user access list(s) rewritten.`,
@@ -156,7 +223,9 @@ export class ShopifyStoresService {
   async findOne(id: string): Promise<ShopifyStore> {
     const store = await this.shopifyStoresRepository.findOne({ where: { id } });
     if (!store) {
-      throw new Error(`Store not found: ${id}`);
+      // A plain Error here reached the client as a bare 500, which is how a
+      // stale store id in an open tab looked identical to a server fault.
+      throw new NotFoundException(`Store not found: ${id}`);
     }
     return store;
   }

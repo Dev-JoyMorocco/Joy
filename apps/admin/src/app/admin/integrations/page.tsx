@@ -362,26 +362,26 @@ export default function IntegrationsPage() {
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="name" className="text-right">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="name" className="sm:text-right">
                             Internal Name
                         </Label>
                         <Input id="name" placeholder="e.g. 'FR' for French store" className="col-span-3" value={newStore.internalName} onChange={(e) => setNewStore(s => ({...s, internalName: e.target.value}))}/>
                     </div>
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="domain" className="text-right">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="domain" className="sm:text-right">
                             Shopify Domain
                         </Label>
                         <Input id="domain" placeholder="your-store.myshopify.com" className="col-span-3" value={newStore.shopifyDomain} onChange={(e) => setNewStore(s => ({...s, shopifyDomain: e.target.value}))}/>
                     </div>
-                     <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="token" className="text-right">
+                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="token" className="sm:text-right">
                             Access Token
                         </Label>
                         <Input id="token" type="password" placeholder="shpat_••••••••••••" className="col-span-3" value={newStore.accessToken} onChange={(e) => setNewStore(s => ({...s, accessToken: e.target.value}))}/>
                     </div>
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="webhookKey" className="text-right">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="webhookKey" className="sm:text-right">
                             Webhook Key
                         </Label>
                         <Input id="webhookKey" type="password" placeholder="••••••••••••••••" className="col-span-3" value={newStore.webhookSecret} onChange={(e) => setNewStore(s => ({...s, webhookSecret: e.target.value}))}/>
@@ -404,8 +404,8 @@ export default function IntegrationsPage() {
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="edit-name" className="text-right">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="edit-name" className="sm:text-right">
                             Internal Name
                         </Label>
                         <Input
@@ -416,16 +416,16 @@ export default function IntegrationsPage() {
                         />
                     </div>
                     {editingStore && editName.trim() && editName.trim() !== editingStore.internalName && (
-                        <p className="col-span-4 text-xs text-muted-foreground -mt-2">
+                        <p className="text-xs text-muted-foreground -mt-1">
                             Renaming to <strong className="text-foreground">{editName.trim()}</strong> also updates every
                             order, tour mapping and user access list that refers to{' '}
                             <strong className="text-foreground">{editingStore.internalName}</strong>.
                         </p>
                     )}
-                    <div className="grid grid-cols-4 items-start gap-4">
-                        <Label className="text-right pt-2">Badge Colour</Label>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-start sm:gap-4">
+                        <Label className="sm:text-right sm:pt-2">Badge Colour</Label>
                         <div className="col-span-3 space-y-2">
-                            <div className="flex flex-wrap gap-1.5">
+                            <div className="flex flex-wrap gap-2">
                                 {STORE_COLORS.map((c) => (
                                     <button
                                         key={c}
@@ -434,7 +434,7 @@ export default function IntegrationsPage() {
                                         aria-pressed={editColor === c}
                                         onClick={() => setEditColor(c)}
                                         className={cn(
-                                            'h-7 w-7 rounded-md border-2 transition-transform',
+                                            'h-9 w-9 shrink-0 rounded-md border-2 transition-transform',
                                             STORE_COLOR_CLASSES[c],
                                             editColor === c
                                                 ? 'ring-2 ring-offset-2 ring-primary ring-offset-background scale-105'
@@ -466,20 +466,20 @@ export default function IntegrationsPage() {
                             </p>
                         </div>
                     </div>
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="edit-domain" className="text-right">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="edit-domain" className="sm:text-right">
                             Shopify Domain
                         </Label>
                         <Input id="edit-domain" value={editingStore?.shopifyDomain || ''} className="col-span-3" disabled />
                     </div>
-                     <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="edit-token" className="text-right">
+                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="edit-token" className="sm:text-right">
                             Access Token
                         </Label>
                         <Input id="edit-token" type="password" placeholder="shpat_••••••••••••" className="col-span-3" value={editCreds.accessToken} onChange={(e) => setEditCreds(c => ({...c, accessToken: e.target.value}))}/>
                     </div>
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="edit-webhookKey" className="text-right">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-center sm:gap-4">
+                        <Label htmlFor="edit-webhookKey" className="sm:text-right">
                             Webhook Key
                         </Label>
                         <Input id="edit-webhookKey" type="password" placeholder="••••••••••••••••" className="col-span-3" value={editCreds.webhookSecret} onChange={(e) => setEditCreds(c => ({...c, webhookSecret: e.target.value}))}/>

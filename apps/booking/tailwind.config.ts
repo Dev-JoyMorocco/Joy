@@ -2,11 +2,12 @@ import type {Config} from 'tailwindcss';
 
 export default {
   darkMode: ['class'],
-  content: [
-    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
-    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
-    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
-  ],
+  // Scan the whole of src/, not three chosen folders. Class names also live in
+  // plain modules — src/lib/store-colors.ts is a lookup table of them — and a
+  // class Tailwind never sees is stripped from the build, so the element renders
+  // unstyled with no error anywhere. That is what left the store badge swatches
+  // blank except for the two colours that happened to appear in a page file.
+  content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
   theme: {
     extend: {
       fontFamily: {
