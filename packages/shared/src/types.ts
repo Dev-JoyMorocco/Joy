@@ -388,8 +388,7 @@ export interface UpdateShopifyStoreDto {
  * should go through normalizeStoreColor in ./store-colors, which accepts both
  * and always hands back a hex code.
  *
- * The presets the picker offers live in ./store-colors as
- * STORE_COLOR_PRESETS; the backend validates the format in
+ * The backend validates the format in
  * backend/src/shopify-stores/dto/store-colors.ts.
  */
 export type StoreColor = string;

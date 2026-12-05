@@ -8,7 +8,6 @@
  * Tailwind to miss and nothing left to keep in step by hand.
  */
 export {
-  STORE_COLOR_PRESETS,
   normalizeStoreColor,
   resolveStoreColor,
   prefersDarkText,

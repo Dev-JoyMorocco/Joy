@@ -19,7 +19,6 @@ import { useRouter } from "next/navigation";
 import api from "@/lib/api-client";
 import { type StoreColor } from "@/lib/types";
 import {
-  STORE_COLOR_PRESETS,
   normalizeStoreColor,
   resolveStoreColor,
   storeBadgeStyle,
@@ -470,29 +469,6 @@ export default function IntegrationsPage() {
                                     onBlur={() => setEditColorText(editColor ?? '')}
                                     className="font-mono"
                                 />
-                            </div>
-
-                            <div className="flex flex-wrap gap-2">
-                                {STORE_COLOR_PRESETS.map((c) => (
-                                    <button
-                                        key={c}
-                                        type="button"
-                                        aria-label={c}
-                                        aria-pressed={editColor === c}
-                                        title={c}
-                                        onClick={() => {
-                                            setEditColor(c);
-                                            setEditColorText(c);
-                                        }}
-                                        style={{ backgroundColor: c }}
-                                        className={cn(
-                                            'h-9 w-9 shrink-0 rounded-md border-2 transition-transform',
-                                            editColor === c
-                                                ? 'ring-2 ring-offset-2 ring-primary ring-offset-background scale-105 border-transparent'
-                                                : 'border-transparent hover:scale-105',
-                                        )}
-                                    />
-                                ))}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-3">

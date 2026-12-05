@@ -12,8 +12,14 @@
  * npm workspace and cannot import this file.
  */
 
-/** Quick picks offered in the Admin picker. Any other hex is equally valid. */
-export const STORE_COLOR_PRESETS = [
+/**
+ * The pool a store's colour is drawn from when nobody has picked one.
+ *
+ * Not offered in the Admin picker: that is the full spectrum now. These are
+ * only what resolveStoreColor hashes a store name into, chosen to stay apart
+ * from each other so two stores rarely look alike before anyone sets them.
+ */
+export const AUTO_STORE_COLORS = [
   '#0ea5e9', // sky
   '#06b6d4', // cyan
   '#10b981', // emerald
@@ -87,7 +93,7 @@ export function resolveStoreColor(storeId?: string | null, chosen?: string | nul
   for (let i = 0; i < storeId.length; i++) {
     hash = (hash * 31 + storeId.charCodeAt(i)) | 0;
   }
-  return STORE_COLOR_PRESETS[Math.abs(hash) % STORE_COLOR_PRESETS.length];
+  return AUTO_STORE_COLORS[Math.abs(hash) % AUTO_STORE_COLORS.length];
 }
 
 /**
