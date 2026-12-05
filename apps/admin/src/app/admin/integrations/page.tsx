@@ -17,8 +17,13 @@ import { useShopifyStores } from "@/lib/hooks";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api-client";
-import { STORE_COLORS, type StoreColor } from "@/lib/types";
-import { STORE_COLOR_CLASSES, resolveStoreColor } from "@/lib/store-colors";
+import { type StoreColor } from "@/lib/types";
+import {
+  STORE_COLOR_PRESETS,
+  normalizeStoreColor,
+  resolveStoreColor,
+  storeBadgeStyle,
+} from "@/lib/store-colors";
 import { cn } from "@/lib/utils";
 import { useAuthContext } from "@/context/AuthContext";
 
@@ -62,6 +67,9 @@ export default function IntegrationsPage() {
   const [editCreds, setEditCreds] = useState({ accessToken: '', webhookSecret: ''});
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState<StoreColor | null>(null);
+  // What is in the hex box. Kept apart from editColor so a half-typed code
+  // ('#0e') stays on screen instead of being normalised away mid-keystroke.
+  const [editColorText, setEditColorText] = useState('');
 
   const [deletingStore, setDeletingStore] = useState<ShopifyStore | null>(null);
   const [storeToDelete, setStoreToDelete] = useState<ShopifyStore | null>(null);
@@ -81,9 +89,12 @@ export default function IntegrationsPage() {
         setEditCreds({ accessToken: '', webhookSecret: ''});
         setEditName('');
         setEditColor(null);
+        setEditColorText('');
     } else {
         setEditName(editingStore.internalName);
-        setEditColor((editingStore.color as StoreColor | null) ?? null);
+        const stored = normalizeStoreColor(editingStore.color);
+        setEditColor(stored);
+        setEditColorText(stored ?? '');
     }
   }, [editingStore]);
   
@@ -270,10 +281,10 @@ export default function IntegrationsPage() {
                         {isLoading ? renderSkeleton() : stores.map(store => (
                             <TableRow key={store.id}>
                                 <TableCell className="font-medium">
-                                        <span className={cn(
-                                            'inline-flex items-center rounded-full border px-1.5 leading-5 text-[11px] font-semibold uppercase tracking-wide',
-                                            resolveStoreColor(store.internalName, (store as any).color),
-                                        )}>{store.internalName}</span>
+                                        <span
+                                            className="inline-flex items-center rounded-full border px-1.5 leading-5 text-[11px] font-semibold uppercase tracking-wide"
+                                            style={storeBadgeStyle(resolveStoreColor(store.internalName, (store as any).color))}
+                                        >{store.internalName}</span>
                                     </TableCell>
                                 <TableCell>{store.shopifyDomain}</TableCell>
                                 <TableCell className="hidden sm:table-cell">{store.apiVersion}</TableCell>
@@ -424,45 +435,94 @@ export default function IntegrationsPage() {
                     )}
                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4 sm:items-start sm:gap-4">
                         <Label className="sm:text-right sm:pt-2">Badge Colour</Label>
-                        <div className="col-span-3 space-y-2">
+                        <div className="col-span-3 space-y-3">
+                            <div className="flex items-center gap-2">
+                                {/* The native picker is the whole spectrum, an
+                                    eyedropper on most desktop browsers, and the
+                                    familiar colour wheel on a phone. */}
+                                <input
+                                    type="color"
+                                    aria-label="Pick a badge colour"
+                                    value={editColor ?? resolveStoreColor(editName || editingStore?.internalName)}
+                                    onChange={(e) => {
+                                        setEditColor(e.target.value.toLowerCase());
+                                        setEditColorText(e.target.value.toLowerCase());
+                                    }}
+                                    className="h-10 w-12 shrink-0 cursor-pointer rounded-md border border-input bg-background p-1"
+                                />
+                                <Input
+                                    aria-label="Badge colour hex code"
+                                    value={editColorText}
+                                    placeholder="#0ea5e9"
+                                    spellCheck={false}
+                                    autoCapitalize="none"
+                                    maxLength={7}
+                                    onChange={(e) => {
+                                        const raw = e.target.value;
+                                        setEditColorText(raw);
+                                        // Commit only once it is a whole colour, so the
+                                        // preview does not flicker through the greys of
+                                        // a partly typed code.
+                                        const parsed = normalizeStoreColor(raw);
+                                        if (parsed) setEditColor(parsed);
+                                        else if (!raw.trim()) setEditColor(null);
+                                    }}
+                                    onBlur={() => setEditColorText(editColor ?? '')}
+                                    className="font-mono"
+                                />
+                            </div>
+
                             <div className="flex flex-wrap gap-2">
-                                {STORE_COLORS.map((c) => (
+                                {STORE_COLOR_PRESETS.map((c) => (
                                     <button
                                         key={c}
                                         type="button"
                                         aria-label={c}
                                         aria-pressed={editColor === c}
-                                        onClick={() => setEditColor(c)}
+                                        title={c}
+                                        onClick={() => {
+                                            setEditColor(c);
+                                            setEditColorText(c);
+                                        }}
+                                        style={{ backgroundColor: c }}
                                         className={cn(
                                             'h-9 w-9 shrink-0 rounded-md border-2 transition-transform',
-                                            STORE_COLOR_CLASSES[c],
                                             editColor === c
-                                                ? 'ring-2 ring-offset-2 ring-primary ring-offset-background scale-105'
-                                                : 'hover:scale-105',
+                                                ? 'ring-2 ring-offset-2 ring-primary ring-offset-background scale-105 border-transparent'
+                                                : 'border-transparent hover:scale-105',
                                         )}
                                     />
                                 ))}
                             </div>
-                            <div className="flex items-center gap-3">
+
+                            <div className="flex flex-wrap items-center gap-3">
                                 <span className="text-xs text-muted-foreground">Preview</span>
-                                <span className={cn(
-                                    'inline-flex items-center rounded-full border px-1.5 leading-5 text-[11px] font-semibold uppercase tracking-wide',
-                                    resolveStoreColor(editName || editingStore?.internalName, editColor),
-                                )}>
+                                <span
+                                    className="inline-flex items-center rounded-full border px-1.5 leading-5 text-[11px] font-semibold uppercase tracking-wide"
+                                    style={storeBadgeStyle(
+                                        resolveStoreColor(editName || editingStore?.internalName, editColor),
+                                    )}
+                                >
                                     {editName || editingStore?.internalName || 'STORE'}
                                 </span>
                                 {editColor !== null && (
                                     <button
                                         type="button"
-                                        onClick={() => setEditColor(null)}
+                                        onClick={() => {
+                                            setEditColor(null);
+                                            setEditColorText('');
+                                        }}
                                         className="text-xs text-muted-foreground underline hover:text-foreground"
                                     >
                                         Reset to automatic
                                     </button>
                                 )}
                             </div>
+
                             <p className="text-xs text-muted-foreground">
-                                Shown beside every order from this store. Left automatic, a colour is picked from the store name.
+                                Shown beside every order from this store. Any colour will do — the
+                                label switches between black and white so it stays readable. Left
+                                automatic, a colour is picked from the store name.
                             </p>
                         </div>
                     </div>

@@ -68,7 +68,7 @@ import TourCell from '@/components/orders/TourCell';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { Badge } from '@/components/ui/badge';
 import { useLocalStorage } from '@/hooks/use-local-storage';
-import { resolveStoreColor } from '@/lib/store-colors';
+import { resolveStoreColor, storeBadgeStyle } from '@/lib/store-colors';
 import type { StoreColor } from '@/lib/types';
 import { Loader2 } from 'lucide-react';
 
@@ -94,10 +94,8 @@ const StoreBadge = ({ storeId, color }: { storeId?: string; color?: StoreColor |
   return (
     <Badge
       variant="outline"
-      className={cn(
-        'text-[11px] font-semibold uppercase tracking-wide px-1.5 py-0 leading-5',
-        resolveStoreColor(storeId, color),
-      )}
+      className="text-[11px] font-semibold uppercase tracking-wide px-1.5 py-0 leading-5"
+      style={storeBadgeStyle(resolveStoreColor(storeId, color))}
     >
       {storeId}
     </Badge>

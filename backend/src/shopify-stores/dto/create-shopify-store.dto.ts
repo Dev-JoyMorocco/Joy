@@ -1,5 +1,6 @@
-import { IsString, IsOptional, IsEnum, IsNotEmpty, IsIn } from 'class-validator';
-import { STORE_COLORS } from './store-colors';
+import { IsString, IsOptional, IsEnum, IsNotEmpty, Validate } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsStoreColorConstraint, normalizeStoreColor } from './store-colors.validator';
 import { StoreStatus } from '../entities/shopify-store.entity';
 
 export class CreateShopifyStoreDto {
@@ -28,9 +29,12 @@ export class CreateShopifyStoreDto {
   @IsOptional()
   webhookSecret?: string;
 
-  // Badge colour. Restricted to the shared palette so Admin and Booking cannot
-  // drift apart, and null is allowed to mean "derive it from the name".
+  // Badge colour, as '#rrggbb'. Normalised on the way in so '#ABC', 'abcdef'
+  // and a legacy palette name all land in the column the same way, and so the
+  // apps never have to guess at the format. Null means "derive it from the
+  // store name", which is what a store with no colour set has always done.
   @IsOptional()
-  @IsIn([...STORE_COLORS, null])
+  @Validate(IsStoreColorConstraint)
+  @Transform(({ value }) => normalizeStoreColor(value))
   color?: string | null;
 }

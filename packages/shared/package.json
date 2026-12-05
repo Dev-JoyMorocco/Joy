@@ -11,7 +11,8 @@
     "./hooks": "./src/hooks.ts",
     "./use-orders-socket": "./src/use-orders-socket.ts",
     "./use-push-notifications": "./src/use-push-notifications.ts",
-    "./utils": "./src/utils.ts"
+    "./utils": "./src/utils.ts",
+    "./store-colors": "./src/store-colors.ts"
   },
   "peerDependencies": {
     "react": "^18.3.1",

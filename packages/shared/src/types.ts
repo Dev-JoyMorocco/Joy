@@ -355,7 +355,7 @@ export interface ShopifyStore {
   lastSyncedAt: string | null; // ISO timestamp
   lastOrderFetchedAt: string | null; // ISO timestamp
   initialSyncCompleted: boolean;
-  color: StoreColor | null; // badge colour chosen in Admin; null = derived from the name
+  color: StoreColor | null; // '#rrggbb' chosen in Admin; null = derived from the name
   createdAt: string; // ISO timestamp
   updatedAt: string; // ISO timestamp
 }
@@ -381,32 +381,18 @@ export interface UpdateShopifyStoreDto {
 }
 
 /**
- * The colours a store badge can be set to, shared so Admin and Booking agree on
- * the vocabulary.
+ * A store badge colour: a '#rrggbb' hex code.
  *
- * The backend keeps its own copy in backend/src/shopify-stores/dto/store-colors.ts
- * and cannot import this one: it is outside the npm workspace and its Docker
- * build context is backend/ alone. Keep the two lists identical.
+ * It was a union of ten names until Admin gained a full colour picker. Values
+ * written before that are still names ('amber'), so anything reading this
+ * should go through normalizeStoreColor in ./store-colors, which accepts both
+ * and always hands back a hex code.
  *
- * Only the NAMES live here. Each app maps them to its own Tailwind classes,
- * because Tailwind only scans files under an app's own src/ — a class string
- * written in this package would be stripped from the build and the badge would
- * render unstyled.
+ * The presets the picker offers live in ./store-colors as
+ * STORE_COLOR_PRESETS; the backend validates the format in
+ * backend/src/shopify-stores/dto/store-colors.ts.
  */
-export const STORE_COLORS = [
-  'sky',
-  'rose',
-  'amber',
-  'cyan',
-  'fuchsia',
-  'lime',
-  'orange',
-  'violet',
-  'emerald',
-  'slate',
-] as const;
-
-export type StoreColor = (typeof STORE_COLORS)[number];
+export type StoreColor = string;
 
 // ============================================
 // Tour Mapping Types
