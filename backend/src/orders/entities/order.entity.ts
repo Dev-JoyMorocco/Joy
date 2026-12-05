@@ -77,7 +77,13 @@ export class Order {
   @Column()
   storeId: string;
 
-  @ManyToOne(() => ShopifyStore)
+  // createForeignKeyConstraints: false because the migrations own this one.
+  // Left to itself, synchronize builds a second foreign key on storeId with the
+  // default ON UPDATE NO ACTION, which checks before the migration's cascading
+  // key gets to move the rows — and renaming a store fails with "Key
+  // (internalName)=(...) is still referenced from table orders". Declared the
+  // same way as `transport` and `users.assignedTransportCode` below.
+  @ManyToOne(() => ShopifyStore, { createForeignKeyConstraints: false })
   @JoinColumn({ name: 'storeId', referencedColumnName: 'internalName' })
   store: ShopifyStore;
 

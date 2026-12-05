@@ -112,8 +112,9 @@ describe('ShopifyStoresService — renaming a store', () => {
 
   it('never expands a store-access list that is not an array', async () => {
     // jsonb_array_elements raises on 'null', '{}' or a bare string. In a lateral
-    // join it runs for every user row before WHERE filters any out, so one bad
-    // row failed the whole rename with a bare 500.
+    // join it runs for every user row before WHERE filters any out, so one such
+    // row would fail the whole rename. Every row in production is an array
+    // today, so this guards a hazard rather than fixing an observed failure.
     await service.update('store-uuid', { internalName: 'EN-UK' } as any);
 
     const [sql] = manager.query.mock.calls[0];
